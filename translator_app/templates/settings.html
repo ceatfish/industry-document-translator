@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block title %}API 设置 - 行业文档智能翻译软件{% endblock %}
+
+{% block content %}
+<section class="panel settings-panel">
+    <h1>API 设置</h1>
+    <p class="muted">这里配置翻译接口。保存后会写入本地 <code>.env</code> 文件，不会提交到项目里。</p>
+
+    {% if saved %}
+        <div class="notice success">设置已保存。之后新处理的文档会使用新的 API 配置。</div>
+    {% endif %}
+    {% if test_status == 'success' %}
+        <div class="notice success">{{ test_message }}</div>
+    {% elif test_status == 'failed' %}
+        <div class="notice warning">API 测试失败：{{ test_message }}</div>
+    {% endif %}
+
+    <div class="notice">
+        DeepSeek / 兼容主翻译：{% if api_configured %}<strong>已配置</strong>{% else %}<strong>未配置，将使用开发模拟翻译</strong>{% endif %}；
+        当前模型：<strong>{{ settings.translation_model }}</strong>；
+        API Key：<strong>{{ api_key_masked }}</strong>。<br>
+        豆包深度校对：{% if deep_api_configured %}<strong>已配置</strong>{% else %}<strong>未配置</strong>{% endif %}；
+        模型：<strong>{{ settings.deep_translation_model }}</strong>；
+        API Key：<strong>{{ deep_api_key_masked }}</strong>。
+    </div>
+
+    <section class="usage-summary">
+        <div class="usage-heading">
+            <div>
+                <h2>本地 API 用量</h2>
+                <p class="muted">基于本机 <code>ai_runs</code> 已记录的调用统计；tokens/字符用量不代表供应商账户真实余额。</p>
+            </div>
+            <span class="status-badge">本地记录</span>
+        </div>
+        <div class="knowledge-stats">
+            <div><strong>{{ usage_overview.total_runs }}</strong><span>AI 调用</span></div>
+            <div><strong>{{ usage_overview.success_runs }}</strong><span>成功</span></div>
+            <div><strong>{{ usage_overview.failed_runs }}</strong><span>失败</span></div>
+            <div><strong>{{ usage_overview.total_tokens }}</strong><span>Total tokens</span></div>
+            <div><strong>{{ usage_overview.total_characters }}</strong><span>字符用量</span></div>
+            <div><strong>{{ usage_overview.prompt_tokens }}</strong><span>Prompt tokens</span></div>
+            <div><strong>{{ usage_overview.completion_tokens }}</strong><span>Completion tokens</span></div>
+        </div>
+        <div class="usage-grid">
+            <div>
+                <h3>按模型</h3>
+                {% if usage_overview.by_model %}
+                    <div class="table-scroll">
+                    <table class="document-table compact-table">
+                        <thead><tr><th>Provider / 模型</th><th>调用</th><th>用量</th></tr></thead>
+                        <tbody>
+                            {% for item in usage_overview.by_model[:6] %}
+                                <tr>
+                                    <td>{{ item.provider }} / {{ item.model }}</td>
+                                    <td>{{ item.runs }}（成功 {{ item.success_runs }} / 失败 {{ item.failed_runs }}）</td>
+                                    <td>{% if item.total_tokens %}{{ item.total_tokens }} tokens{% endif %}{% if item.source_chars %}{% if item.total_tokens %}<br>{% endif %}{{ item.source_chars }} 字符{% endif %}{% if not item.total_tokens and not item.source_chars %}0{% endif %}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    </div>
+                {% else %}
+                    <div class="empty-state">还没有真实 API 调用记录。</div>
+                {% endif %}
+            </div>
+            <div>
+                <h3>按任务</h3>
+                {% if usage_overview.by_task_type %}
+                    <div class="table-scroll">
+                    <table class="document-table compact-table">
+                        <thead><tr><th>任务</th><th>调用</th><th>用量</th></tr></thead>
+                        <tbody>
+                            {% for item in usage_overview.by_task_type[:6] %}
+                                <tr>
+                                    <td>{{ item.task_type }}</td>
+                                    <td>{{ item.runs }}（成功 {{ item.success_runs }} / 失败 {{ item.failed_runs }}）</td>
+                                    <td>{% if item.total_tokens %}{{ item.total_tokens }} tokens{% endif %}{% if item.source_chars %}{% if item.total_tokens %}<br>{% endif %}{{ item.source_chars }} 字符{% endif %}{% if not item.total_tokens and not item.source_chars %}0{% endif %}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    </div>
+                {% else %}
+                    <div class="empty-state">暂无任务统计。</div>
+                {% endif %}
+            </div>
+        </div>
+    </section>
+
+    <form class="settings-form" action="/settings" method="post">
+        <h2>主翻译 API：DeepSeek / OpenAI-compatible</h2>
+        <div class="field">
+            <label for="translation_api_base_url">API 地址</label>
+            <input id="translation_api_base_url" name="translation_api_base_url" type="url" value="{{ settings.translation_api_base_url }}" placeholder="https://api.deepseek.com" required>
+            <p class="hint">填写兼容 OpenAI chat/completions 的接口地址，例如 DeepSeek、豆包或其他兼容网关。</p>
+        </div>
+
+        <div class="field">
+            <label for="translation_api_key">API Key</label>
+            <input id="translation_api_key" name="translation_api_key" type="password" placeholder="{{ api_key_masked }}" autocomplete="off">
+            <p class="hint">为了安全，页面不会显示完整密钥。留空会保留当前密钥；输入新密钥会替换当前密钥。</p>
+        </div>
+
+        <div class="field">
+            <label>
+                <input name="clear_api_key" type="checkbox" value="true">
+                清空 API Key，切换回模拟翻译
+            </label>
+        </div>
+
+        <div class="field">
+            <label for="translation_model">模型名称</label>
+            <input id="translation_model" name="translation_model" type="text" value="{{ settings.translation_model }}" placeholder="deepseek-chat" required>
+        </div>
+
+        <div class="field">
+            <label for="translation_temperature">Temperature</label>
+            <input id="translation_temperature" name="translation_temperature" type="number" min="0" max="2" step="0.1" value="{{ settings.translation_temperature }}" required>
+            <p class="hint">文档翻译建议 0.1 到 0.3，越低越稳定。</p>
+        </div>
+
+        <input type="hidden" name="pdf_adaptive_background_fill" value="{{ 'true' if settings.pdf_adaptive_background_fill else 'false' }}">
+
+        <hr>
+        <h2>豆包 / Ark 深度校对翻译 API</h2>
+        <p class="muted">该接口只用于校对页的“生成深度校对候选”按钮：逐段重译存疑内容，生成独立候选；只有采纳后才会成为正式译文并进入记忆库。默认提供方为豆包 / Ark。</p>
+
+        <div class="field">
+            <label for="deep_translation_api_base_url">豆包 API 地址</label>
+            <input id="deep_translation_api_base_url" name="deep_translation_api_base_url" type="url" value="{{ settings.deep_translation_api_base_url }}" placeholder="https://ark.cn-beijing.volces.com/api/plan" required>
+            <p class="hint">使用你提供的豆包/Ark 接口地址；如果网关兼容 OpenAI chat/completions，可填基础地址。</p>
+        </div>
+
+        <div class="field">
+            <label for="deep_translation_api_key">豆包 API Key</label>
+            <input id="deep_translation_api_key" name="deep_translation_api_key" type="password" placeholder="{{ deep_api_key_masked }}" autocomplete="off">
+            <p class="hint">留空会保留当前密钥；输入新密钥会替换当前密钥。页面不会显示完整密钥。</p>
+        </div>
+
+        <div class="field">
+            <label>
+                <input name="clear_deep_translation_api_key" type="checkbox" value="true">
+                清空豆包深度校对 API Key
+            </label>
+        </div>
+
+        <div class="field">
+            <label for="deep_translation_model">豆包模型 / Endpoint ID</label>
+            <input id="deep_translation_model" name="deep_translation_model" type="text" value="{{ settings.deep_translation_model }}" placeholder="Doubao-Seed-2.1-turbo" required>
+        </div>
+
+        <div class="field">
+            <label for="deep_translation_temperature">豆包 Temperature</label>
+            <input id="deep_translation_temperature" name="deep_translation_temperature" type="number" min="0" max="2" step="0.1" value="{{ settings.deep_translation_temperature }}" required>
+            <p class="hint">深度校对建议 0.1，优先保证稳定和准确。</p>
+        </div>
+
+        <div class="actions">
+            <button class="button primary" type="submit">保存设置</button>
+            <button class="button" type="submit" formaction="/settings/test-api">测试主翻译 API</button>
+            <button class="button" type="submit" formaction="/settings/test-deep-api">测试深度校对 API</button>
+            <a class="button" href="/">返回首页</a>
+        </div>
+        <p class="hint">测试按钮会使用当前表单里的地址、模型和 API Key 直接调用一次接口；如果 API Key 输入框留空，会使用已保存的密钥。深度校对 API 测试只发送轻量 ping，超时时间较短；正式生成候选仍使用完整提示词和较长超时。</p>
+    </form>
+</section>
+{% endblock %}

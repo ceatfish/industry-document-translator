@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+
+{% block title %}知识库 - 行业文档智能翻译软件{% endblock %}
+
+{% block content %}
+<section class="panel knowledge-panel">
+    <h1>知识库 / 学习系统</h1>
+    <p class="muted">导入人工确认过的术语表和翻译案例。未确认术语会作为候选提示参与翻译并继续标黄；已确认术语会约束后续翻译；人工案例会进入翻译记忆，完全相同原文会直接复用。</p>
+
+    {% if imported %}
+        <div class="notice success">
+            导入完成：新增 {{ imported_count }} 条，更新 {{ updated_count }} 条，跳过 {{ skipped_count }} 条。
+        </div>
+    {% endif %}
+    {% if error %}
+        <div class="notice warning">{{ error }}</div>
+    {% endif %}
+
+    <div class="knowledge-stats">
+        <div><strong>{{ overview.enabled_terms }}</strong><span>已确认术语</span></div>
+        <div><strong>{{ overview.candidate_terms }}</strong><span>未确认术语</span></div>
+        <div><strong>{{ overview.memory_entries }}</strong><span>翻译记忆</span></div>
+    </div>
+</section>
+
+<section class="panel document-panel">
+    <h2>人工录入术语</h2>
+    <p class="muted">适合少量人工维护：例如 CF → 前中，禁用译法：碳纤维。未确认术语仍会作为候选提示参与翻译。</p>
+    <form class="settings-form" action="/knowledge/terms" method="post">
+        <div class="knowledge-term-form">
+            <div class="field">
+                <label>原文术语</label>
+                <input name="source_term" type="text" required placeholder="例如：CF">
+            </div>
+            <div class="field">
+                <label>译文术语</label>
+                <input name="target_term" type="text" required placeholder="例如：前中">
+            </div>
+            <div class="field">
+                <label>领域（可选）</label>
+                <input name="domain" type="text" placeholder="例如：apparel">
+            </div>
+            <div class="field">
+                <label>类别（可选）</label>
+                <input name="category" type="text" placeholder="例如：人工维护">
+            </div>
+            <div class="field">
+                <label>禁用译法（可选）</label>
+                <input name="forbidden_terms" type="text" placeholder="多个用逗号分隔">
+            </div>
+            <div class="field">
+                <label>优先级</label>
+                <input name="priority" type="number" value="100" min="1">
+            </div>
+            <div class="field wide">
+                <label>备注（可选）</label>
+                <input name="note" type="text" placeholder="说明适用场景或注意事项">
+            </div>
+            <div class="field">
+                <label>状态</label>
+                <select name="enabled">
+                    <option value="1" selected>已确认，作为规则使用</option>
+                    <option value="0">未确认，作为候选提示</option>
+                </select>
+            </div>
+        </div>
+        <button class="button primary" type="submit">保存术语</button>
+    </form>
+</section>
+
+<section class="knowledge-grid">
+    <div class="panel">
+        <h2>导入专业术语表</h2>
+        <p class="muted">支持 CSV、XLSX、XLSM。必填列：source_term / target_term，或中文表头“原文术语 / 译文术语”。</p>
+        <form class="settings-form" action="/knowledge/import-glossary" method="post" enctype="multipart/form-data">
+            <div class="field">
+                <label>术语表文件</label>
+                <input name="file" type="file" accept=".csv,.xlsx,.xlsm" required>
+            </div>
+            <div class="field">
+                <label>默认领域（可选）</label>
+                <input name="domain" type="text" placeholder="例如：服装、机械、医疗">
+            </div>
+            <button class="button primary" type="submit">导入术语表</button>
+        </form>
+    </div>
+
+    <div class="panel">
+        <h2>导入人工翻译案例</h2>
+        <p class="muted">支持 CSV、XLSX、XLSM。必填列：source_text / target_text，或中文表头“原文 / 译文”。</p>
+        <form class="settings-form" action="/knowledge/import-memory" method="post" enctype="multipart/form-data">
+            <div class="field">
+                <label>案例文件</label>
+                <input name="file" type="file" accept=".csv,.xlsx,.xlsm" required>
+            </div>
+            <div class="field">
+                <label>默认领域（可选）</label>
+                <input name="domain" type="text" placeholder="例如：服装规格书">
+            </div>
+            <div class="field">
+                <label>文档类型（可选）</label>
+                <input name="document_type" type="text" placeholder="例如：tech-pack">
+            </div>
+            <button class="button primary" type="submit">导入人工案例</button>
+        </form>
+    </div>
+</section>
+
+<section class="panel document-panel">
+    <h2>未确认术语</h2>
+    <p class="muted">未确认术语会参与后续翻译作为候选提示，但相关片段仍会标黄等待人工确认。确认后，术语变为已确认术语，后续可作为确定规则直接使用。</p>
+    <form class="action-form" action="/knowledge/extract-terms" method="post">
+        <button class="button" type="submit">从翻译记忆中提取未确认术语</button>
+    </form>
+    {% if overview.candidate_terms_list %}
+        <form id="candidate-batch-form" method="post"></form>
+        <div class="actions batch-actions">
+            <button class="button primary" type="submit" form="candidate-batch-form" formaction="/knowledge/terms/batch-enable">批量确认</button>
+            <button class="button danger" type="submit" form="candidate-batch-form" formaction="/knowledge/terms/batch-delete-candidates" onclick="return confirm('只会删除未确认候选术语，已确认术语不会被删除。确定继续吗？');">批量删除候选</button>
+        </div>
+        <div class="table-scroll">
+        <table class="document-table compact-table">
+            <thead>
+                <tr>
+                    <th>选择</th>
+                    <th>原文术语</th>
+                    <th>译文术语</th>
+                    <th>领域</th>
+                    <th>备注</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for term in overview.candidate_terms_list %}
+                    <tr>
+                        <td><input type="checkbox" name="term_ids" value="{{ term.id }}" form="candidate-batch-form" aria-label="选择 {{ term.source_term }}"></td>
+                        <td>{{ term.source_term }}</td>
+                        <td>{{ term.target_term }}</td>
+                        <td>{{ term.domain or '-' }}</td>
+                        <td>{{ term.note or '-' }}</td>
+                        <td class="actions">
+                            <form action="/knowledge/terms/{{ term.id }}/approve" method="post">
+                                <button class="button primary" type="submit">确认术语</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    {% else %}
+        <div class="empty-state">暂无未确认术语。</div>
+    {% endif %}
+</section>
+
+<section class="knowledge-grid">
+    <div class="panel">
+        <h2>最近已确认术语</h2>
+        {% if overview.recent_terms %}
+            <form id="confirmed-batch-form" method="post"></form>
+            <div class="actions batch-actions">
+                <button class="button" type="submit" form="confirmed-batch-form" formaction="/knowledge/terms/batch-disable">批量退回未确认</button>
+            </div>
+            <div class="table-scroll">
+            <table class="document-table compact-table">
+                <thead>
+                    <tr>
+                        <th>选择</th>
+                        <th>原文</th>
+                        <th>译文</th>
+                        <th>领域</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for term in overview.recent_terms %}
+                        <tr>
+                            <td><input type="checkbox" name="term_ids" value="{{ term.id }}" form="confirmed-batch-form" aria-label="选择 {{ term.source_term }}"></td>
+                            <td>{{ term.source_term }}</td>
+                            <td>{{ term.target_term }}</td>
+                            <td>{{ term.domain or '-' }}</td>
+                            <td>
+                                <form action="/knowledge/terms/{{ term.id }}/disable" method="post">
+                                    <button class="button" type="submit">退回未确认</button>
+                                </form>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        {% else %}
+            <div class="empty-state">还没有已确认术语。</div>
+        {% endif %}
+    </div>
+
+    <div class="panel">
+        <h2>最近翻译记忆</h2>
+        {% if overview.recent_memory %}
+            <div class="table-scroll">
+            <table class="document-table compact-table">
+                <thead>
+                    <tr>
+                        <th>原文</th>
+                        <th>译文</th>
+                        <th>使用</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for memory in overview.recent_memory %}
+                        <tr>
+                            <td>{{ memory.source_text }}</td>
+                            <td>{{ memory.target_text }}</td>
+                            <td>{{ memory.usage_count }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        {% else %}
+            <div class="empty-state">还没有翻译记忆。</div>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}

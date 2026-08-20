@@ -1,0 +1,1 @@
+"""Industry document translation application."""

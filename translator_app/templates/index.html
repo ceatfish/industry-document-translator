@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+
+{% block title %}文档列表 - 行业文档智能翻译软件{% endblock %}
+
+{% block content %}
+{% if error %}
+    <div class="notice warning">{{ error }}</div>
+{% endif %}
+<section class="panel upload-panel">
+    <h1>上传文档</h1>
+    <p class="muted">支持带文字层的 PDF，以及 Excel（.xlsx、.xlsm）。扫描件、图片型 PDF 和图片文件暂不支持。</p>
+    <form class="upload-form" action="/documents/upload" method="post" enctype="multipart/form-data">
+        <input type="file" name="file" accept=".pdf,.xlsx,.xlsm" required>
+        <button class="button primary" type="submit">上传</button>
+    </form>
+</section>
+
+<section class="panel document-panel">
+    <h1>文档列表</h1>
+    <p class="muted">上传后点击“开始处理”，系统会提取 PDF 文字层或 Excel 单元格文本、翻译并标记存疑文本。</p>
+
+    {% if documents %}
+        <div class="table-scroll">
+        <table class="document-table">
+            <thead>
+                <tr>
+                    <th>文件名</th>
+                    <th>状态</th>
+                    <th>翻译场景</th>
+                    <th>进度</th>
+                    <th>页数</th>
+                    <th>翻译</th>
+                    <th>存疑</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for document in documents %}
+                    <tr data-document-id="{{ document.id }}">
+                        <td>{{ document.filename }}</td>
+                        <td><span class="status-badge" data-field="status_label">{{ document.status_label }}</span></td>
+                        <td class="profile-cell">
+                            <form class="profile-form" action="/documents/{{ document.id }}/profile" method="post">
+                                <input type="hidden" name="return_to" value="/">
+                                <label class="sr-only" for="profile-{{ document.id }}">翻译场景</label>
+                                <select id="profile-{{ document.id }}" name="profile_value">
+                                    {% for option in document_profile_options %}
+                                        <option value="{{ option.value }}" {% if option.value == document.profile_value %}selected{% endif %}>{{ option.label }}</option>
+                                    {% endfor %}
+                                </select>
+                                <details>
+                                    <summary>补充说明</summary>
+                                    <textarea name="profile_note" rows="2" placeholder="可选，例如：本文件 CF 均指 Center Front。">{{ document.profile_note }}</textarea>
+                                </details>
+                                <button class="button" type="submit">保存场景</button>
+                            </form>
+                        </td>
+                        <td class="progress-cell">
+                            <div class="progress-bar" aria-label="{{ document.progress_label }}">
+                                <span data-field="progress_bar" style="width: {{ document.progress_percent }}%"></span>
+                            </div>
+                            <div class="progress-text" data-field="progress_label">{{ document.progress_label }}</div>
+                        </td>
+                        <td data-field="page_count">{{ document.page_count }}</td>
+                        <td data-field="segment_summary">{{ document.segment_summary }}</td>
+                        <td data-field="pending_review_count">{{ document.pending_review_count }}</td>
+                        <td class="actions" data-field="actions">
+                            {% if document.can_cancel %}
+                                <form class="cancel-form" action="/documents/{{ document.id }}/cancel" method="post">
+                                    <input type="hidden" name="return_to" value="/">
+                                    <button class="button danger" type="submit">{{ '正在停止' if document.cancel_requested else '停止' }}</button>
+                                </form>
+                            {% endif %}
+                            {% if document.status in ['uploaded', 'failed'] and not document.page_count %}
+                                <form class="process-form long-task-form" action="/documents/{{ document.id }}/process" method="post">
+                                    <input class="page-range-input" name="page_range" type="text" placeholder="页码，如 3-5，留空全部" aria-label="翻译页码范围">
+                                    <button class="button primary" type="submit">开始处理</button>
+                                </form>
+                            {% endif %}
+                            {% if document.can_continue %}
+                                <form class="process-form long-task-form" action="/documents/{{ document.id }}/continue" method="post">
+                                    <input class="page-range-input" name="page_range" type="text" placeholder="留空处理未完成页，或输入 3-5" aria-label="继续处理页码范围">
+                                    <button class="button primary" type="submit">继续处理未完成页</button>
+                                </form>
+                            {% endif %}
+                            {% if document.page_count %}
+                                <a class="button" href="/documents/{{ document.id }}/review">{{ '检查原文结构' if document.status == 'ocr_review' else '进入校对' }}</a>
+                                {% if document.status == 'ocr_review' %}
+                                    <form class="long-task-form" action="/documents/{{ document.id }}/translate" method="post">
+                                        <input type="hidden" name="return_to" value="/documents/{{ document.id }}/review">
+                                        <button class="button primary" type="submit">确认结构并开始统一翻译</button>
+                                    </form>
+                                {% endif %}
+                                <form class="process-form long-task-form" action="/documents/{{ document.id }}/reprocess" method="post" onsubmit="return confirm('重新提取文字会覆盖指定页面已有原文、译文和校对内容，确定继续吗？');">
+                                    <input class="page-range-input" name="page_range" type="text" placeholder="重新提取文字页码，如 1 或 3-5" aria-label="重新提取文字页码范围">
+                                    <input type="hidden" name="return_to" value="/">
+                                    <button class="button" type="submit">重新提取文字（覆盖）</button>
+                                </form>
+                                <button class="button export-choice-trigger" type="button" data-dialog-id="export-choice-{{ document.id }}">导出 PDF</button>
+                                <dialog class="export-choice-dialog" id="export-choice-{{ document.id }}">
+                                    <h2>选择导出方式</h2>
+                                    <p class="muted">可以直接生成当前页外批注 PDF，也可以先调整译文框在原文上的位置。</p>
+                                    <div class="export-choice-actions">
+                                        <form action="/documents/{{ document.id }}/export" method="post">
+                                            <input type="hidden" name="return_to" value="/">
+                                            <input type="hidden" name="export_mode" value="annotation">
+                                            <button class="button primary" type="submit">直接导出</button>
+                                        </form>
+                                        <a class="button" href="/documents/{{ document.id }}/layout">调整排版</a>
+                                        <button class="button export-choice-close" type="button">取消</button>
+                                    </div>
+                                </dialog>
+                            {% endif %}
+                            {% if document.export_exists %}
+                                <a class="button" href="/documents/{{ document.id }}/export.pdf">下载批注 PDF</a>
+                            {% endif %}
+                            <form action="/documents/{{ document.id }}/delete" method="post" onsubmit="return confirm('确定删除这个文档及其上传文件、渲染图片和导出文件吗？');">
+                                <button class="button danger" type="submit">删除</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <p>还没有文档。</p>
+            <p>请先上传带文字层的 PDF 或 Excel 文件，然后开始处理。</p>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    const rows = new Map();
+    document.querySelectorAll('[data-document-id]').forEach((row) => {
+        rows.set(Number(row.dataset.documentId), row);
+    });
+    if (!rows.size) {
+        return;
+    }
+
+    function setText(row, field, value) {
+        const el = row.querySelector(`[data-field="${field}"]`);
+        if (el) {
+            el.textContent = value;
+        }
+    }
+
+    function ensureCancelButton(row, documentId, stopping = false) {
+        const actions = row.querySelector('[data-field="actions"]');
+        if (!actions || actions.querySelector('.cancel-form')) {
+            const existingButton = actions?.querySelector('.cancel-form button');
+            if (existingButton && stopping) {
+                existingButton.textContent = '正在停止';
+                existingButton.disabled = true;
+            }
+            return;
+        }
+        const form = document.createElement('form');
+        form.className = 'cancel-form';
+        form.action = `/documents/${documentId}/cancel`;
+        form.method = 'post';
+        form.innerHTML = '<input type="hidden" name="return_to" value="/"><button class="button danger" type="submit">停止</button>';
+        actions.prepend(form);
+    }
+
+    function updateRow(documentInfo) {
+        const row = rows.get(documentInfo.id);
+        if (!row) {
+            return;
+        }
+        setText(row, 'status_label', documentInfo.status_label);
+        setText(row, 'progress_label', documentInfo.progress_label);
+        setText(row, 'page_count', documentInfo.page_count);
+        setText(row, 'segment_summary', documentInfo.segment_summary);
+        setText(row, 'pending_review_count', documentInfo.pending_review_count);
+        const bar = row.querySelector('[data-field="progress_bar"]');
+        if (bar) {
+            bar.style.width = `${documentInfo.progress_percent}%`;
+        }
+        if (documentInfo.can_cancel) {
+            ensureCancelButton(row, documentInfo.id, documentInfo.cancel_requested);
+        } else {
+            row.querySelector('.cancel-form')?.remove();
+        }
+    }
+
+    document.querySelectorAll('.export-choice-trigger').forEach((trigger) => {
+        trigger.addEventListener('click', () => {
+            const dialog = document.getElementById(trigger.dataset.dialogId);
+            if (dialog?.showModal) {
+                dialog.showModal();
+            }
+        });
+    });
+
+    document.querySelectorAll('.export-choice-close').forEach((button) => {
+        button.addEventListener('click', () => {
+            button.closest('dialog')?.close();
+        });
+    });
+
+    document.querySelectorAll('.long-task-form').forEach((form) => {
+        form.addEventListener('submit', async (event) => {
+            if (event.defaultPrevented) {
+                return;
+            }
+            event.preventDefault();
+            const row = form.closest('[data-document-id]');
+            const documentId = Number(row?.dataset.documentId);
+            const button = event.submitter || form.querySelector('button[type="submit"]');
+            if (!row || !documentId || !button) {
+                form.submit();
+                return;
+            }
+            button.disabled = true;
+            button.textContent = '处理中…';
+            ensureCancelButton(row, documentId);
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    credentials: 'same-origin',
+                });
+                if (response.redirected) {
+                    window.location.assign(response.url);
+                } else {
+                    window.location.reload();
+                }
+            } catch (error) {
+                button.disabled = false;
+                button.textContent = '重试';
+            }
+        });
+    });
+
+    document.addEventListener('submit', (event) => {
+        const form = event.target.closest('.cancel-form');
+        if (!form) {
+            return;
+        }
+        const button = form.querySelector('button');
+        if (button) {
+            button.disabled = true;
+            button.textContent = '正在停止';
+        }
+    });
+
+    async function refreshProgress() {
+        try {
+            const response = await fetch('/documents/progress', { cache: 'no-store' });
+            if (!response.ok) {
+                return;
+            }
+            const data = await response.json();
+            for (const documentInfo of data.documents || []) {
+                updateRow(documentInfo);
+            }
+        } catch (error) {
+            // Keep the page usable if a transient refresh request fails.
+        }
+    }
+
+    setInterval(refreshProgress, 2000);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,324 @@
+{% extends "base.html" %}
+
+{% block title %}存疑校对 - {{ document.filename }}{% endblock %}
+
+{% block content %}
+<section class="review-layout">
+    <aside class="page-list panel">
+        <h2>{{ document.filename }}</h2>
+        {% if document.status == 'ocr_review' %}
+            <p class="muted">当前处于 OCR 原文结构检查阶段。请先合并/拆分/隐藏文本框，确认分栏无误后再开始统一翻译。</p>
+        {% else %}
+            <p class="muted">点击黄色区域处理存疑翻译；导出时会保留原图，并在页面外生成译文批注。</p>
+        {% endif %}
+        <form class="profile-form compact" action="/documents/{{ document.id }}/profile" method="post">
+            <input type="hidden" name="return_to" value="{{ request.url.path }}">
+            <label for="review-profile-{{ document.id }}">翻译场景</label>
+            <select id="review-profile-{{ document.id }}" name="profile_value">
+                {% for option in document_profile_options %}
+                    <option value="{{ option.value }}" {% if option.value == document.domain ~ ':' ~ document.document_type %}selected{% endif %}>{{ option.label }}</option>
+                {% endfor %}
+            </select>
+            <details>
+                <summary>补充说明</summary>
+                <textarea name="profile_note" rows="2" placeholder="可选，例如：本文件 CF 均指 Center Front。">{{ document.profile_note or '' }}</textarea>
+            </details>
+            <button class="button" type="submit">保存场景</button>
+        </form>
+        <nav>
+            {% for item in document.pages %}
+                <a class="page-link {% if item.id == page.id %}active{% endif %}" href="/pages/{{ item.id }}/review">
+                    第 {{ item.page_index + 1 }} 页
+                    {% set count = item.segments | selectattr('review_status', 'equalto', 'needs_review') | list | length %}
+                    {% set layout_count = item.segments | selectattr('export_enabled') | selectattr('layout_status', 'equalto', 'manual_adjust') | list | length %}
+                    {% if count or layout_count %}<span>{{ count }}{% if layout_count %}/{{ layout_count }}缺译{% endif %}</span>{% endif %}
+                </a>
+            {% endfor %}
+        </nav>
+    </aside>
+
+    <section class="document-canvas panel">
+        <div class="canvas-toolbar">
+            <div>
+                <h1>第 {{ page.page_index + 1 }} 页</h1>
+                {% if document.status == 'ocr_review' %}
+                    <p class="muted">请先检查 OCR 原文分栏和文本框；完成合并/拆分/隐藏后，点击“确认结构并开始统一翻译”。</p>
+                {% else %}
+                    <p class="muted">黄色 = 存疑，需要确认或编辑；导出批注 PDF 会把译文放到页面外批注栏。</p>
+                {% endif %}
+                {% if page.translation_context %}
+                    <details class="page-context-summary">
+                        <summary>页面翻译上下文大纲</summary>
+                        <pre>{{ page.translation_context }}</pre>
+                    </details>
+                {% endif %}
+            </div>
+            <div class="zoom-toolbar" aria-label="页面缩放控制">
+                <button class="button" id="zoom-fit-width" type="button">适合宽度</button>
+                <button class="button" id="zoom-fit-page" type="button">整页</button>
+                <button class="button" id="zoom-actual" type="button">100%</button>
+                <button class="button" id="zoom-out" type="button" aria-label="缩小">−</button>
+                <span class="zoom-value" id="zoom-value" aria-live="polite">100%</span>
+                <button class="button" id="zoom-in" type="button" aria-label="放大">+</button>
+            </div>
+            <div class="toolbar-actions">
+                <a class="button" href="/">返回列表</a>
+                {% if document.status == 'ocr_review' %}
+                    <form action="/documents/{{ document.id }}/translate" method="post">
+                        <input type="hidden" name="return_to" value="/documents/{{ document.id }}/review">
+                        <button class="button primary" type="submit">确认结构并开始统一翻译</button>
+                    </form>
+                {% endif %}
+                {% if page.status == 'skipped' or not page.segments %}
+                    <form action="/documents/{{ document.id }}/continue" method="post">
+                        <input type="hidden" name="page_range" value="{{ page.page_index + 1 }}">
+                        <button class="button primary" type="submit">处理本页</button>
+                    </form>
+                {% endif %}
+                <form action="/documents/{{ document.id }}/reprocess" method="post" onsubmit="return confirm('重新提取本页文字会覆盖本页已有原文、译文和校对内容，确定继续吗？');">
+                    <input type="hidden" name="page_range" value="{{ page.page_index + 1 }}">
+                    <input type="hidden" name="return_to" value="{{ request.url.path }}">
+                    <button class="button" type="submit">重新提取本页文字（覆盖）</button>
+                </form>
+                <button class="button primary export-choice-trigger" type="button" data-dialog-id="export-choice-review-{{ document.id }}">导出 PDF</button>
+                <dialog class="export-choice-dialog" id="export-choice-review-{{ document.id }}">
+                    <h2>选择导出方式</h2>
+                    <p class="muted">可以直接生成当前页外批注 PDF，也可以先调整译文框在原文上的位置。</p>
+                    <div class="export-choice-actions">
+                        <form action="/documents/{{ document.id }}/export" method="post">
+                            <input type="hidden" name="return_to" value="{{ request.url.path }}">
+                            <input type="hidden" name="export_mode" value="annotation">
+                            <button class="button primary" type="submit">直接导出</button>
+                        </form>
+                        <a class="button" href="/documents/{{ document.id }}/layout">调整排版</a>
+                        <button class="button export-choice-close" type="button">取消</button>
+                    </div>
+                </dialog>
+                {% if export_exists %}
+                    <a class="button" href="/documents/{{ document.id }}/export.pdf">下载批注 PDF</a>
+                    <a class="button" href="/pages/{{ page.id }}/translated-image">查看批注图</a>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="comparison-stage">
+            <div class="page-viewport">
+                <div class="page-scale-box" data-page-width="{{ page.width }}" data-page-height="{{ page.height }}">
+                    <div class="page-stage" style="width: {{ page.width }}px; height: {{ page.height }}px;">
+                        <img src="{{ image_url }}" width="{{ page.width }}" height="{{ page.height }}" alt="第 {{ page.page_index + 1 }} 页">
+                        {% for segment in page.segments %}
+                            {% if segment.bbox.x1 >= 40 %}
+                        {% set marker_position = 'marker-left' %}
+                    {% elif segment.bbox.y1 >= 24 %}
+                        {% set marker_position = 'marker-top' %}
+                    {% elif segment.bbox.x2 + 40 <= page.width %}
+                        {% set marker_position = 'marker-right' %}
+                    {% elif segment.bbox.y2 + 24 <= page.height %}
+                        {% set marker_position = 'marker-bottom' %}
+                    {% else %}
+                        {% set marker_position = 'marker-inside-compact' %}
+                    {% endif %}
+                    <button
+                        class="segment-box {{ marker_position }} {% if segment.review_status == 'needs_review' %}needs-review{% elif segment.review_status == 'approved' %}approved{% endif %} {% if segment.layout_status == 'manual_adjust' %}layout-warning{% endif %} {% if not segment.export_enabled %}export-disabled{% endif %}"
+                        style="left: {{ segment.bbox.x1 }}px; top: {{ segment.bbox.y1 }}px; width: {{ segment.bbox.width }}px; height: {{ segment.bbox.height }}px;"
+                        type="button"
+                        data-segment-id="{{ segment.id }}"
+                        data-export-enabled="{{ 'true' if segment.export_enabled else 'false' }}"
+                        data-source="{{ segment.source_text | e }}"
+                        data-translation="{{ segment.effective_text | e }}"
+                        data-translation-status="{{ segment.translation_status }}"
+                        data-base-translation="{{ (segment.translated_text or '') | e }}"
+                        data-edited-translation="{{ (segment.edited_text or '') | e }}"
+                        data-deep-candidate-id="{{ segment.deep_candidate_id or '' }}"
+                        data-deep-candidate="{{ (segment.deep_candidate_text or '') | e }}"
+                        data-deep-candidate-note="{{ (segment.deep_candidate_note or '') | e }}"
+                        data-notes="{{ (segment.notes or '') | e }}"
+                        data-knowledge-references='{{ segment.knowledge_usage.translation_references | tojson }}'
+                        data-knowledge-checks='{{ segment.knowledge_usage.translation_checks | tojson }}'
+                        data-status="{{ segment.review_status }}"
+                        data-layout-status="{{ segment.layout_status }}"
+                        data-layout-kind="{{ segment.layout_kind }}"
+                        data-layout-row="{{ segment.layout_row if segment.layout_row is not none else '' }}"
+                        data-layout-column="{{ segment.layout_column if segment.layout_column is not none else '' }}"
+                    >
+                        <strong class="segment-marker">#{{ loop.index }}</strong>
+                        <span>{{ segment.effective_text or segment.source_text }}</span>
+                    </button>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <section class="annotation-panel translation-list" aria-label="当前页译文批注" data-page-id="{{ page.id }}">
+                <h3>{{ '原文结构' if document.status == 'ocr_review' else '译文批注' }}</h3>
+                <div class="translation-list-toolbar" aria-label="批量不翻译控制">
+                    <button class="button" id="batch-hide-ref-fields" type="button">#REF!/空字段设为不翻译</button>
+                    <button class="button" id="restore-page-export" type="button">恢复本页全部翻译/显示</button>
+                    <span class="translation-list-toolbar-message" id="export-toolbar-message" aria-live="polite"></span>
+                </div>
+                <div class="structure-toolbar" aria-label="原文结构校正工具">
+                    <div>
+                        <strong>结构校正</strong>
+                        <span class="muted" id="structure-selection-count">已选 0 个片段</span>
+                    </div>
+                    <div class="structure-toolbar-actions">
+                        <button class="button primary" id="merge-segments" type="button" disabled>合并选中片段</button>
+                        <button class="button" id="split-current-segment" type="button" disabled>拆分当前片段</button>
+                        <button class="button" id="selected-no-translate" type="button" disabled>选中不翻译/不显示</button>
+                        <button class="button" id="selected-restore-translate" type="button" disabled>选中恢复翻译/显示</button>
+                        <button class="button danger" id="hide-selected-segments" type="button" disabled>隐藏选中 OCR 区域</button>
+                        <button class="button" id="translate-pending-segments" type="button">{{ '翻译本页待翻译片段' if document.status != 'ocr_review' else '翻译本页（可选）' }}</button>
+                        <button class="button danger" id="undo-layout-operation" type="button">撤销上一步结构操作</button>
+                    </div>
+                    <form class="structure-split-form hidden" id="split-segment-form">
+                        <label for="split-source-text">每行生成一个新原文片段</label>
+                        <textarea id="split-source-text" rows="5" placeholder="把当前原文改成多行；每行会成为一个新片段"></textarea>
+                        <div class="structure-toolbar-actions">
+                            <button class="button primary" type="submit">确认拆分</button>
+                            <button class="button" id="cancel-split-segment" type="button">取消</button>
+                        </div>
+                    </form>
+                    <p class="hint">{% if document.status == 'ocr_review' %}当前最佳流程：先完成合并/拆分/隐藏，确认原文结构后再统一翻译。{% else %}最佳流程是在翻译前完成合并/拆分；如果已在校对页调整结构，可翻译本页新生成的待翻译片段。{% endif %}撤销会恢复原片段并隐藏本次生成的片段。</p>
+                    <span class="translation-list-toolbar-message" id="structure-toolbar-message" aria-live="polite"></span>
+                </div>
+                <div class="translation-list-items">
+                    {% for segment in page.segments %}
+                        <div
+                            class="translation-list-item {% if segment.review_status == 'needs_review' %}needs-review{% elif segment.review_status == 'approved' %}approved{% endif %} {% if segment.layout_status == 'manual_adjust' %}layout-warning{% endif %} {% if not segment.export_enabled %}export-disabled{% endif %}"
+                            data-segment-id="{{ segment.id }}"
+                            data-export-enabled="{{ 'true' if segment.export_enabled else 'false' }}"
+                        >
+                            <button class="translation-list-select" type="button" data-segment-id="{{ segment.id }}">
+                                <span class="translation-list-number">#{{ loop.index }}</span>
+                                <span class="translation-list-text">{{ segment.effective_text or segment.source_text }}{% if not segment.effective_text and segment.translation_status == 'pending' %}（待翻译）{% endif %}</span>
+                                <span class="translation-list-badges">
+                                    <span class="translation-list-export-status">{{ '翻译显示' if segment.export_enabled else '不翻译' }}</span>
+                                    {% if segment.layout_kind == 'table_cell' %}
+                                        <span class="translation-list-layout-kind">表格 R{{ (segment.layout_row or 0) + 1 }}C{{ (segment.layout_column or 0) + 1 }}</span>
+                                    {% elif segment.layout_kind == 'excel_cell' %}
+                                        <span class="translation-list-layout-kind">Excel R{{ (segment.layout_row or 0) }}C{{ (segment.layout_column or 0) }}</span>
+                                    {% elif segment.layout_kind == 'excel_text_box' %}
+                                        <span class="translation-list-layout-kind">Excel 文本框</span>
+                                    {% elif segment.layout_kind == 'text_box' %}
+                                        <span class="translation-list-layout-kind">文本框</span>
+                                    {% elif segment.layout_kind in ['manual_merge', 'manual_split'] %}
+                                        <span class="translation-list-layout-kind">人工结构</span>
+                                    {% endif %}
+                                    {% if segment.layout_status == 'manual_adjust' %}
+                                        <span class="translation-list-status">缺译</span>
+                                    {% elif segment.review_status == 'needs_review' %}
+                                        <span class="translation-list-status">存疑</span>
+                                    {% elif segment.review_status == 'approved' %}
+                                        <span class="translation-list-status">已确认</span>
+                                    {% endif %}
+                                </span>
+                            </button>
+                            <button class="translation-export-toggle" type="button" data-segment-id="{{ segment.id }}" aria-pressed="{{ 'true' if segment.export_enabled else 'false' }}">
+                                {{ '设为不翻译' if segment.export_enabled else '恢复翻译' }}
+                            </button>
+                            <form class="translation-list-edit-form hidden" method="post" action="/segments/{{ segment.id }}/edit">
+                                <input type="hidden" name="return_to" value="{{ request.url.path }}">
+                                <textarea name="edited_text" rows="3" required>{{ segment.effective_text or '' }}</textarea>
+                                <button class="button primary" type="submit">保存</button>
+                            </form>
+                        </div>
+                    {% else %}
+                        <p class="muted">当前页没有可校对文本。</p>
+                    {% endfor %}
+                </div>
+            </section>
+        </div>
+    </section>
+
+    <aside class="review-panel panel" id="review-panel">
+        <h2>选择一个存疑文本</h2>
+        <p class="muted">点击页面上的原文区域或右侧译文批注后，可以确认当前译文，或者编辑为正确译文。</p>
+        {% if request.query_params.get('deep_status') == 'success' %}
+            <div class="notice success">深度校对候选已生成，请比较后选择是否采纳。</div>
+        {% elif request.query_params.get('deep_status') == 'adopted' %}
+            <div class="notice success">已采纳深度校对候选并确认片段。</div>
+        {% elif request.query_params.get('deep_status') == 'failed' %}
+            <div class="notice warning">深度校对候选生成失败：{{ request.query_params.get('deep_message') or '请检查设置。' }}</div>
+        {% endif %}
+
+
+        <div class="field">
+            <label>原文</label>
+            <div class="text-box" id="panel-source">未选择</div>
+        </div>
+        <div class="field">
+            <label>当前译文</label>
+            <div class="text-box" id="panel-translation">未选择</div>
+        </div>
+        <div class="field">
+            <label>深度校对候选</label>
+            <div class="text-box candidate" id="panel-deep-candidate">未选择</div>
+            <p class="hint" id="panel-deep-candidate-note">候选不会影响导出；采纳后才会成为正式译文。</p>
+        </div>
+        <div class="field">
+            <label>存疑原因</label>
+            <div class="text-box warning" id="panel-notes">未选择</div>
+        </div>
+        <div class="field">
+            <label>版面状态</label>
+            <div class="text-box" id="panel-layout">未选择</div>
+        </div>
+        <details class="knowledge-usage-panel">
+            <summary>知识库命中</summary>
+            <div class="field">
+                <label>翻译时参考</label>
+                <ul class="knowledge-usage-list" id="panel-knowledge-references">
+                    <li>未选择</li>
+                </ul>
+            </div>
+            <div class="field">
+                <label>译文检查</label>
+                <ul class="knowledge-usage-list" id="panel-knowledge-checks">
+                    <li>未选择</li>
+                </ul>
+            </div>
+        </details>
+
+        <form method="post" id="confirm-form" class="action-form">
+            <input type="hidden" name="return_to" value="{{ request.url.path }}">
+            <button class="button primary" type="submit" disabled>确认</button>
+        </form>
+
+        <form method="post" id="deep-translate-form" class="action-form" data-deep-api-configured="{{ 'true' if deep_api_configured else 'false' }}">
+            <input type="hidden" name="return_to" value="{{ request.url.path }}">
+            <button class="button" type="submit" disabled>{{ '生成深度校对候选' if deep_api_configured else '深度校对 API 未配置' }}</button>
+            <div
+                class="progress-bar hidden"
+                id="deep-translate-progress"
+                role="progressbar"
+                aria-label="深度校对候选生成进度"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+            >
+                <span style="width: 0%;"></span>
+            </div>
+            <div class="progress-text hidden" id="deep-translate-progress-text">准备生成深度校对候选…</div>
+            <p class="hint">{% if deep_api_configured %}可对任意片段生成深度校对候选；结果只作为候选展示，不会自动确认、替换当前译文或影响导出。{% else %}未配置深度校对 API；请到设置页配置后再使用。{% endif %}</p>
+        </form>
+
+        <form method="post" id="adopt-deep-form" class="action-form">
+            <input type="hidden" name="return_to" value="{{ request.url.path }}">
+            <button class="button primary" type="submit" disabled>采纳深度译文并确认</button>
+        </form>
+
+        <button class="button" id="show-edit" type="button" disabled>编辑</button>
+
+        <form method="post" id="edit-form" class="action-form edit-form hidden">
+            <input type="hidden" name="return_to" value="{{ request.url.path }}">
+            <label for="edited_text">正确译文</label>
+            <textarea id="edited_text" name="edited_text" rows="5" required></textarea>
+            <button class="button primary" type="submit">保存编辑</button>
+        </form>
+    </aside>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='/review.js') }}?v={{ static_version('/review.js') }}"></script>
+{% endblock %}

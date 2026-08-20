@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}排版调整 - {{ document.filename }}{% endblock %}
+
+{% block content %}
+<section class="layout-adjust-layout" data-page-id="{{ page.id }}">
+    <aside class="page-list panel">
+        <h2>{{ document.filename }}</h2>
+        <p class="muted">拖动译文框到原文上的目标位置，保存后可导出排版 PDF。</p>
+        <nav>
+            {% for item in document.pages %}
+                <a class="page-link {% if item.id == page.id %}active{% endif %}" href="/pages/{{ item.id }}/layout">
+                    第 {{ item.page_index + 1 }} 页
+                    {% set count = item.segments | selectattr('export_enabled') | list | length %}
+                    {% if count %}<span>{{ count }}</span>{% endif %}
+                </a>
+            {% endfor %}
+        </nav>
+    </aside>
+
+    <section class="document-canvas panel">
+        <div class="canvas-toolbar">
+            <div>
+                <h1>排版调整 · 第 {{ page.page_index + 1 }} 页</h1>
+                <p class="muted">蓝色框会按当前位置覆盖到原文页上；如文字放不下，请拖大译文框后重新保存导出。</p>
+            </div>
+            <div class="zoom-toolbar" aria-label="页面缩放控制">
+                <button class="button" id="layout-zoom-fit-width" type="button">适合宽度</button>
+                <button class="button" id="layout-zoom-actual" type="button">100%</button>
+                <button class="button" id="layout-zoom-out" type="button" aria-label="缩小">−</button>
+                <span class="zoom-value" id="layout-zoom-value" aria-live="polite">100%</span>
+                <button class="button" id="layout-zoom-in" type="button" aria-label="放大">+</button>
+            </div>
+            <div class="toolbar-actions">
+                <a class="button" href="/pages/{{ page.id }}/review">返回校对</a>
+                <button class="button primary" id="save-layout-positions" type="button" disabled>保存排版</button>
+                <button class="button" id="reset-current-layout" type="button" disabled>当前框重置</button>
+                <button class="button" id="reset-page-layout" type="button">本页全部重置</button>
+                <form action="/documents/{{ document.id }}/export" method="post" id="layout-export-form">
+                    <input type="hidden" name="return_to" value="{{ request.url.path }}">
+                    <input type="hidden" name="export_mode" value="layout">
+                    <button class="button primary" type="submit">导出排版 PDF</button>
+                </form>
+                {% if layout_export_exists %}
+                    <a class="button" href="/pages/{{ page.id }}/layout-image">查看排版图</a>
+                    <a class="button" href="/documents/{{ document.id }}/layout-export.pdf">下载排版 PDF</a>
+                {% endif %}
+                <span class="layout-toolbar-message" id="layout-toolbar-message" aria-live="polite"></span>
+            </div>
+        </div>
+
+        <div class="comparison-stage layout-comparison-stage">
+            <div class="page-viewport">
+                <div class="page-scale-box" data-page-width="{{ page.width }}" data-page-height="{{ page.height }}">
+                    <div class="page-stage layout-stage" style="width: {{ page.width }}px; height: {{ page.height }}px;">
+                        <img src="{{ image_url }}" width="{{ page.width }}" height="{{ page.height }}" alt="第 {{ page.page_index + 1 }} 页">
+                        {% for segment in page.segments %}
+                            {% if segment.export_enabled and segment.effective_text %}
+                                {% set layout_box = segment.layout_bbox or segment.bbox %}
+                                <button
+                                    class="layout-text-box"
+                                    style="left: {{ layout_box.x1 }}px; top: {{ layout_box.y1 }}px; width: {{ layout_box.width }}px; height: {{ layout_box.height }}px;"
+                                    type="button"
+                                    data-segment-id="{{ segment.id }}"
+                                    data-source="{{ segment.source_text | e }}"
+                                    data-translation="{{ segment.effective_text | e }}"
+                                    data-x1="{{ layout_box.x1 }}"
+                                    data-y1="{{ layout_box.y1 }}"
+                                    data-x2="{{ layout_box.x2 }}"
+                                    data-y2="{{ layout_box.y2 }}"
+                                    data-source-x1="{{ segment.bbox.x1 }}"
+                                    data-source-y1="{{ segment.bbox.y1 }}"
+                                    data-source-x2="{{ segment.bbox.x2 }}"
+                                    data-source-y2="{{ segment.bbox.y2 }}"
+                                >
+                                    <span class="layout-text-number">#{{ loop.index }}</span>
+                                    <span class="layout-text-content">{{ segment.effective_text }}</span>
+                                    <span class="layout-resize-handle" aria-hidden="true"></span>
+                                </button>
+                            {% endif %}
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <aside class="layout-inspector panel">
+        <h2>译文框</h2>
+        <p class="muted">点击页面上的译文框后，可查看内容并精确输入位置。</p>
+        <div class="field">
+            <label>原文</label>
+            <div class="text-box" id="layout-panel-source">未选择</div>
+        </div>
+        <div class="field">
+            <label>译文</label>
+            <div class="text-box" id="layout-panel-translation">未选择</div>
+        </div>
+        <div class="layout-position-grid" aria-label="位置和尺寸">
+            <label>X <input id="layout-input-x" type="number" step="1" disabled></label>
+            <label>Y <input id="layout-input-y" type="number" step="1" disabled></label>
+            <label>宽 <input id="layout-input-width" type="number" min="4" step="1" disabled></label>
+            <label>高 <input id="layout-input-height" type="number" min="4" step="1" disabled></label>
+        </div>
+        <p class="hint">保存后，“导出排版 PDF”会把译文画在这些框的位置。未保存的框会以虚线提示。</p>
+    </aside>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='/layout.js') }}?v={{ static_version('/layout.js') }}"></script>
+{% endblock %}

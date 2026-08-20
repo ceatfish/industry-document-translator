@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}行业文档智能翻译软件{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='/review.css') }}?v={{ static_version('/review.css') }}">
+</head>
+<body>
+    <header class="app-header">
+        <a class="brand" href="/">行业文档智能翻译软件</a>
+        <span class="tagline">存疑翻译 · 人工确认 · 记忆复用</span>
+        <nav class="header-nav">
+            <a href="/">首页</a>
+            <a href="/knowledge">知识库</a>
+            <a href="/settings">设置</a>
+        </nav>
+    </header>
+    <main class="app-main">
+        {% block content %}{% endblock %}
+    </main>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

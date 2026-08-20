@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+build/
+dist/
+*.egg
+.venv/
+venv/
+
+# Tests / tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE / local tools
+.vscode/
+.idea/
+.claude/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+settings.json
+
+# Runtime data and user documents
+logs/
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Uploaded/exported business documents
+*.pdf
+*.xlsx
+*.xlsm
+*.csv
+*.docx
+
+# Packaged binaries / extraction output
+*.exe
+*.exe_extracted/
+pyinstxtractor.py
